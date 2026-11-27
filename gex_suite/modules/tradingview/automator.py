@@ -733,18 +733,81 @@ class PlaywrightCDPAutomator(TVAutomator):
         except Exception:
             return False
 
+    # ---------- 促銷彈窗（2026-11-27 Black Friday：整晚 paste 全滅） ----------
+    # TV 節慶促銷（Black Friday／Cyber Monday…）會在每次載入圖表頁後跳一個
+    # ui-lib-PopupDialog 蓋住圖表，攔截所有點擊：版面清單打不開（降級 Current）、
+    # 子圖 activation 全點到彈窗（三張都讀成同一個 symbol）、指標設定 Inputs 分頁
+    # 30s timeout → 整輪 raise。伺服器 feature flag 控制，reload 只會再跳一次。
+    # ⚠️ 只能用結構認，不准用文字：header 的優惠按鈕（"Black Friday" / "Up to 80% OFF"）
+    # 每頁都在，文字比對會天天誤判。class 帶 hash 會漂（project_tv_css_hash_selector_drift），
+    # 只用 data-qa-id／aria-label／href 這類穩定屬性。
+    _PROMO_POPUP_SEL = "[data-qa-id='ui-lib-PopupDialog']"
+    _PROMO_POPUP_MARKER_SEL = (
+        "a[aria-label='Explore offers'], "
+        "a[href^='/black-friday'], "
+        "a[href^='/cyber-monday']"
+    )
+
+    async def dismiss_promo_popup(self) -> dict:
+        """關掉 TV 促銷彈窗（只按該彈窗自己的 Close，絕不點「Explore offers」）。
+
+        回傳 ``{"found", "closed", "snippet"}``；沒彈窗時只花一次 locator count。
+        永不 raise。
+        """
+        result: dict = {"found": False, "closed": False, "snippet": None}
+        try:
+            page = self._require_page()
+            popup = page.locator(self._PROMO_POPUP_SEL).filter(
+                has=page.locator(self._PROMO_POPUP_MARKER_SEL)
+            ).first
+            if not await popup.count():
+                return result
+            marker = popup.locator(self._PROMO_POPUP_MARKER_SEL).first
+            if not await marker.is_visible():
+                return result
+            result["found"] = True
+            try:
+                text = await popup.inner_text(timeout=1500)
+                lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+                result["snippet"] = " / ".join(lines[:3])[:160] or None
+            except Exception:
+                pass
+            close = popup.locator("button[aria-label='Close']").first
+            if await close.count():
+                try:
+                    await close.click(timeout=2000)
+                except Exception:
+                    # 正常點不到（被別的層擋）→ 直接觸發該按鈕自己的 click
+                    try:
+                        await close.evaluate("b => b.click()")
+                    except Exception:
+                        pass
+                await page.wait_for_timeout(500)
+            if not await marker.is_visible():
+                result["closed"] = True
+                self._log(f"[promo] popup closed → {result['snippet']!r}")
+            else:
+                self._log(f"[promo] popup STILL present → {result['snippet']!r}")
+                await self._dump_dom("promo_popup_stuck")
+        except Exception as exc:
+            self._log(f"[promo] dismiss error {exc!r}")
+        return result
+
     async def clear_blocking_overlay(self, *, allow_reload: bool = True) -> dict:
         """Best-effort clear of a leftover blocking modal before a batch.
 
-        Returns a dict: ``{"was_blocked", "cleared", "snippet", "reloaded"}``.
+        Returns a dict: ``{"was_blocked", "cleared", "snippet", "reloaded",
+        "promo"}``. ``promo`` is :meth:`dismiss_promo_popup`'s result (handled
+        first, independently of the connection/plan-limit modal below).
         On the happy path (no overlay) this is a single cheap ``evaluate`` and
         returns immediately with ``was_blocked=False``.
         """
         page = self._require_page()
         await page.bring_to_front()
+        promo = await self.dismiss_promo_popup()
         snippet = await self.detect_blocking_overlay()
         result = {"was_blocked": snippet is not None, "cleared": True,
-                  "snippet": snippet, "reloaded": False}
+                  "snippet": snippet, "reloaded": False, "promo": promo}
         if snippet is None:
             return result
         self._log(f"[preflight] blocking modal detected → {snippet!r}")
@@ -852,6 +915,9 @@ class PlaywrightCDPAutomator(TVAutomator):
         # Current-only. Wait for hydration first; on timeout fall through to
         # the existing attempt/fallback so behaviour stays fail-safe.
         await self.wait_chart_hydrated()
+        # 促銷彈窗在 hydrate 後才跳（開場 preflight 那時還沒出現）→ 開清單前再清
+        # （2026-11-27 Black Friday：版面清單降級 Current）。
+        await self.dismiss_promo_popup()
         opened = await self._open_layout_dialog()
         if not opened:
             # One retry after a settle: on a page still recovering (e.g. right
@@ -860,6 +926,7 @@ class PlaywrightCDPAutomator(TVAutomator):
             # opening _is_layout_dialog_open() check picks it up.
             self._log("[list_layouts] dialog not opened → settle + retry once")
             await page.wait_for_timeout(1500)
+            await self.dismiss_promo_popup()
             opened = await self._open_layout_dialog()
         if not opened:
             self._log("[list_layouts] fallback=Current reason=dialog_not_opened")

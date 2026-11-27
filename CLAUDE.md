@@ -144,6 +144,9 @@ Every silent `continue` in `_phase_b_scan_flow` should produce a log line. Curre
 | `【中止｜未登入】` | `automator.connect()` 後 TradingView 登入檢查失敗（profile 無 `sessionid` cookie）— 中止前自動在「正確的」CDP instance 開一個 TradingView 分頁標示要登入的視窗（多開瀏覽器時使用者常登到錯的 instance），fail fast，整個 flow 中止 |
 | `【登入｜cookie 備份】` | 登入有效時把 TV auth cookie 寫入本機 `data/tradingview/session_cookies.json`（gitignored） |
 | `【登入｜cookie 還原】` | profile 缺 `sessionid` 時注入備份並用 chart 頁軟驗證；伺服器已撤銷的 session 會驗證失敗仍需手動重登 |
+| `【遮罩｜促銷彈窗】` | (warn) TV 節慶促銷彈窗（Black Friday／Cyber Monday，`[data-qa-id='ui-lib-PopupDialog']` 內含 `a[aria-label='Explore offers']`／`a[href^='/black-friday']`／`a[href^='/cyber-monday']`）已按**該彈窗自己的** Close 關掉。`automator.dismiss_promo_popup` 是唯一實作，呼叫點：`clear_blocking_overlay` 開頭（開場 preflight＋每版面）、`list_layouts` 開清單前（hydrate 後才跳）、`_enumerate_subcharts_with_retry` 每次嘗試前。**只准結構認、不准文字認**（header 優惠按鈕「Black Friday／Up to 80% OFF」每頁都在）；絕不點 Explore offers（會導走）；不 reload（伺服器 flag，reload 只會再跳）。2026-11-27 沒擋＝整輪 30s timeout 全滅 |
+| `【遮罩｜連線】` | (warn) 每版面讀子圖前偵測到 connection/plan-limit 遮罩並關閉（開場那次仍是 `【Preflight】`） |
+| `【遮罩｜未清除】` | (warn) 上兩項關不掉（促銷彈窗 DOM 存 `debug/promo_popup_stuck`）；照常往下跑，點擊可能被擋 |
 | `【CDP 自癒】` | connect 前偵測到殭屍 CDP 瀏覽器（0 個 page target、profile 已卸載）→ `PUT /json/new` 開頁復原＋等 5s hydration |
 | `【CDP｜renderer 崩潰】` | Chrome Aw Snap（錯誤碼 5／renderer kill）：自動 `goto` 同一 chart URL 重試一次；仍失敗則略過該版面（排本輪尾端重試一次），連續 3 個救不回改走 respawn／中止 |
 | `【CDP｜watchdog】` | 無人值守（CLI）半死瀏覽器防線：流程超過 `watchdog_stall_seconds`（預設 300s）無心跳 → 砍瀏覽器行程解除阻塞；crash guard 接手砍掉重啟＋重連續跑（單輪最多 respawn 3 次）。GUI 不啟動 |

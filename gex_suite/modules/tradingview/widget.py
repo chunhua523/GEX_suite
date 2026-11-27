@@ -453,6 +453,7 @@ class TradingViewPage(QWidget):
         ("【批次失敗】", "error"),
         ("【警告】", "warn"),
         ("【注意", "warn"),
+        ("【遮罩", "warn"),
         ("【重試後成功】", "done"),
         ("【已儲存版面】", "done"),
         ("【刪除過期指標】", "info"),
@@ -1911,6 +1912,7 @@ class TradingViewPage(QWidget):
                             f"【CDP｜renderer 崩潰】恢復失敗，略過版面={label}"
                         )
                         return []
+                await self._clear_overlay_before_enumerate(automator, label)
                 return await automator.enumerate_subcharts()
             except Exception as exc:  # noqa: BLE001 - keep batch resilient
                 last_exc = exc
@@ -2203,6 +2205,7 @@ class TradingViewPage(QWidget):
         except Exception as exc:
             self._exec_log(f"【Preflight】清除遮罩時發生例外（略過）：{exc!r}")
             return
+        self._log_promo_popup(res.get("promo"), where="開場")
         if not res.get("was_blocked"):
             return
         snippet = (res.get("snippet") or "").strip()
@@ -2214,6 +2217,38 @@ class TradingViewPage(QWidget):
                 "【Preflight｜未清除】TradingView 遮罩在重新整理後仍存在，"
                 f"版面清單可能讀不到。請手動處理該分頁：{snippet}"
             )
+
+    def _log_promo_popup(self, promo: dict | None, *, where: str) -> None:
+        """TV 促銷彈窗（Black Friday 等）處理結果；沒彈窗不印。"""
+        if not promo or not promo.get("found"):
+            return
+        snippet = (promo.get("snippet") or "").strip()
+        if promo.get("closed"):
+            self._exec_log(f"【遮罩｜促銷彈窗】{where}偵測到 TradingView 促銷彈窗，已按 Close 關閉：{snippet}")
+        else:
+            self._exec_log(
+                f"【遮罩｜未清除】{where}的 TradingView 促銷彈窗關不掉，後續點擊可能被擋"
+                f"（DOM 已存 debug/promo_popup_stuck）：{snippet}"
+            )
+
+    async def _clear_overlay_before_enumerate(
+        self, automator: PlaywrightCDPAutomator, label: str
+    ) -> None:
+        """每個版面讀子圖前（每次嘗試）清一次遮罩：促銷彈窗每次載入圖表頁都會
+        再跳，只在開場清一次不夠（2026-11-27 Black Friday 整輪全滅）。不 reload
+        ——彈窗是伺服器 flag，reload 只會再跳＋重跑 hydration。永不 raise。"""
+        try:
+            res = await automator.clear_blocking_overlay(allow_reload=False)
+        except Exception as exc:  # noqa: BLE001 - best effort
+            self._exec_log(f"【遮罩｜未清除】版面={label} 檢查遮罩時發生例外（略過）：{exc!r}")
+            return
+        self._log_promo_popup(res.get("promo"), where=f"版面={label} ")
+        if res.get("was_blocked"):
+            snippet = (res.get("snippet") or "").strip()
+            if res.get("cleared"):
+                self._exec_log(f"【遮罩｜連線】版面={label} 偵測到 TradingView 阻擋遮罩並已關閉：{snippet}")
+            else:
+                self._exec_log(f"【遮罩｜未清除】版面={label} TradingView 阻擋遮罩關不掉：{snippet}")
 
     def _warn_if_layout_list_degraded(self, opts: BatchOptions) -> None:
         if opts.layout_scope != "all":
