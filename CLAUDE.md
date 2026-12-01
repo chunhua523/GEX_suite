@@ -46,10 +46,12 @@ Per-subchart resolution rule (in `_resolve_layout_mode_for_subchart`):
 | markers in name | behavior |
 |---|---|
 | 0 | every subchart uses default mode |
-| 1 | layout-level — that mode for every subchart |
-| 2+ | positional — i-th marker → i-th subchart; subcharts past marker count fall back to default |
+| 1, or 2+ all the same | layout-level — that mode for every subchart (including subcharts past the marker count) |
+| 2+ not all the same | positional — i-th marker → i-th subchart; subcharts past marker count fall back to default (kept on purpose: Dn5Z0RCM `ES1! [future]+ NQ1![equity] + VIX` is really `#0 ES1! #1 VIX #2 NQ1!`, and #2 relies on the equity fallback for QQQ + TO FUTURE — failing it would break that layout), but the layout now logs `【警告｜模式數不符】` |
 
 This rule is intentional: single-marker = "whole layout in this mode" matches user mental model, while multi-marker enables `ES1! [equity] + ES1! [index] + ES1! [future]` style fan-out.
+
+**Marker count ≠ subchart count (2026-12-01, FDBJmrgA)**: Jeff added a 5th pane (ZQ1! at #0, ZN1! moved to #4) but the name kept 4 `[future]` → #4 fell back to equity → `ZN1!`→`IEF` → `【略過｜資料庫】` every night for 3 weeks, no failure, no Discord alert. Now uniform markers extend to every pane, and each layout prints `_layout_marker_count_note` right after `【子圖清單】` when counts differ (`【注意｜模式數不符】` uniform／too many, `【警告｜模式數不符】` positional too few → lists the panes falling back to default). Escalating the positional case to a failure was considered and **not** done (would break Dn5Z0RCM nightly); ask Jeff before changing that. Cases in `tests/test_tradingview_layout_markers.py`.
 
 ### Resolver invariant ([`_resolve_target_ticker_for_subchart`](gex_suite/modules/tradingview/widget.py))
 
@@ -128,6 +130,7 @@ Every silent `continue` in `_phase_b_scan_flow` should produce a log line. Curre
 | `【略過｜重複】` | `(chosen, layout_mode)` already processed in this layout **and the layout cache says this pane really is the same symbol** (GLD×2) |
 | `【失敗｜子圖讀取】` | (error, counts as failed → `last_scan_failed` → chain auto-retry) pane read a symbol already processed in this layout, 3 real-click re-reads didn't change it, and the cache says the pane should differ (or no cache); the layout's subchart list is **not** written to the cache |
 | `【子圖清單】` | (info) per-layout enumeration result `#0 ZN1! #1 ZT1! …` + `與快取一致／不一致（#2 快取=ZF1!）／無快取可比對`; tells enumeration-time vs paste-time misreads apart |
+| `【注意｜模式數不符】`／`【警告｜模式數不符】` | (info／warn, once per layout after `【子圖清單】`) layout-name marker count (≥2) ≠ subchart count; 注意 = all markers same (applied to every pane) or more markers than panes, 警告 = positional markers too few (lists the panes that fall back to default mode) |
 | `【子圖｜重讀】` | (info) duplicate read corrected by a real-click re-activation |
 | `【子圖｜與列舉不符】` | (info) header stayed on a different symbol than the enumeration said; the header (= active chart) wins instead of silently trusting the enumeration |
 | `【略過｜資料庫】` | `db.fetch_tv_codes_for_week()` returned all-None (DB missing ticker or week) |
@@ -308,4 +311,4 @@ CLI 探測（不開 GUI）：`python -m gex_suite.modules.tradingview.app_launch
 python tests/smoke_test.py
 ```
 
-Runs with `QT_QPA_PLATFORM=offscreen`; verifies modules import and widgets construct. Alias resolver cases live in `tests/test_tradingview_symbol_resolve.py` (`QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest tests.test_tradingview_symbol_resolve`); the marker parser still has none — add cases under `tests/` when touching routing (the smoke test won't catch routing bugs).
+Runs with `QT_QPA_PLATFORM=offscreen`; verifies modules import and widgets construct. Alias resolver cases live in `tests/test_tradingview_symbol_resolve.py` (`QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest tests.test_tradingview_symbol_resolve`); marker parser／per-pane mode cases live in `tests/test_tradingview_layout_markers.py` — add cases there when touching routing (the smoke test won't catch routing bugs).

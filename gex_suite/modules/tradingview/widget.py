@@ -2324,19 +2324,50 @@ class TradingViewPage(QWidget):
         """Resolve the mode for a given subchart based on layout-name markers.
 
         - 0 markers: ``default_mode`` for every subchart.
-        - 1 marker:  layout-level — that mode applies to every subchart.
-        - 2+ markers: positional — subchart i ↔ markers[i]; subcharts beyond
-          marker count fall back to ``default_mode``.
+        - 1 marker／2+ 個全部相同：layout-level — that mode applies to every
+          subchart（含超出標記數的格子；2026-12-01 FDBJmrgA 加第 5 格 ZN1!，
+          名稱 4 個 [future] → 第 5 格掉回 equity 對到 IEF，三週沒貼）。
+        - 2+ markers 且不全相同：positional — subchart i ↔ markers[i]；超出標記數
+          的格子回 ``default_mode``（照舊——Dn5Z0RCM #2 NQ1! 就是靠這條貼 QQQ＋
+          TO FUTURE，改成失敗會打壞它）；版面層級由 ``_layout_marker_count_note``
+          印【警告｜模式數不符】，不再默默。
         """
         markers = cls._parse_layout_marker_sequence(name)
         if not markers:
             return default_mode
-        if len(markers) == 1:
+        if len(set(markers)) == 1:
             return markers[0]
         idx = int(subchart_index) if subchart_index is not None else 0
         if 0 <= idx < len(markers):
             return markers[idx]
         return default_mode
+
+    @classmethod
+    def _layout_marker_count_note(cls, name: str | None, subchart_count: int) -> str | None:
+        """版面名稱標記數 ≠ 子圖數時印一行（純函式，可測）；不用提示回 None.
+
+        只有 ≥2 個標記（逐格對應）才比數量；0／1 個標記本來就套全部子圖。
+        """
+        markers = cls._parse_layout_marker_sequence(name)
+        n = len(markers)
+        if n < 2 or subchart_count <= 0 or n == subchart_count:
+            return None
+        head = f"版面名稱有 {n} 個模式標記、實際 {subchart_count} 格"
+        if len(set(markers)) == 1:
+            return (
+                f"【注意｜模式數不符】{head}；標記全為 {markers[0]} → 全部子圖沿用 {markers[0]}"
+                f"（建議版面名稱只留一個標記）"
+            )
+        if n < subchart_count:
+            missing = "、".join(f"#{i}" for i in range(n, subchart_count))
+            return (
+                f"【警告｜模式數不符】{head}；{missing} 沒有對應標記 → 沿用預設 {_FUTURES_DEFAULT_MODE}。"
+                f"要別的模式：版面名稱的標記依子圖順序補到 {subchart_count} 個"
+            )
+        return (
+            f"【注意｜模式數不符】{head}；多出的標記用不到——若是刪過子圖，"
+            f"請確認標記順序仍對得上子圖順序"
+        )
 
     @staticmethod
     def _extract_ticker_from_symbol(symbol: str | None) -> str | None:
@@ -2783,6 +2814,10 @@ class TradingViewPage(QWidget):
                     if subcharts:
                         # 列舉結果直接進 log：下次出事能分辨是列舉錯還是貼圖時讀錯（2026-10-19）
                         self._exec_log(self._subchart_roster_text(subcharts, cached_list))
+                        # 版面加／刪子圖後名稱標記數沒跟著改＝多出的格子模式不明（2026-12-01）
+                        marker_note = self._layout_marker_count_note(layout.name, len(subcharts))
+                        if marker_note:
+                            self._exec_log(marker_note)
                     if not subcharts:
                         self._exec_log(
                             f"【警告】版面「{layout.name}」無法取得子圖清單"
